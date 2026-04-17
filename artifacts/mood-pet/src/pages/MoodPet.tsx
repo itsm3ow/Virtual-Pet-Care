@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { usePetSounds } from "@/hooks/usePetSounds";
 
 type Mood = "happy" | "sad" | "angry" | "sleepy" | "normal";
 
@@ -73,18 +74,11 @@ const STORAGE_KEY = "mood-pet-state";
 function loadState(): PetState {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      return JSON.parse(saved) as PetState;
-    }
+    if (saved) return JSON.parse(saved) as PetState;
   } catch {
     /* ignore */
   }
-  return {
-    name: "Mochi",
-    energy: 70,
-    mood: "normal",
-    lastInteraction: Date.now(),
-  };
+  return { name: "Mochi", energy: 70, mood: "normal", lastInteraction: Date.now() };
 }
 
 function saveState(state: PetState) {
@@ -106,8 +100,20 @@ export default function MoodPet() {
   const [bounce, setBounce] = useState(false);
   const [shake, setShake] = useState(false);
   const [floatText, setFloatText] = useState<string | null>(null);
+  const [muted, setMuted] = useState(false);
+
   const clickTimestamps = useRef<number[]>([]);
   const angryCooldown = useRef(false);
+  const prevMood = useRef<Mood>(pet.mood);
+
+  const sounds = usePetSounds();
+
+  const play = useCallback(
+    (fn: () => void) => {
+      if (!muted) fn();
+    },
+    [muted],
+  );
 
   const triggerBounce = () => {
     setBounce(true);
@@ -124,16 +130,22 @@ export default function MoodPet() {
     setTimeout(() => setFloatText(null), 1200);
   };
 
-  const updatePet = useCallback(
-    (updater: (prev: PetState) => PetState) => {
-      setPet((prev) => {
-        const next = updater(prev);
-        saveState(next);
-        return next;
-      });
-    },
-    [],
-  );
+  const updatePet = useCallback((updater: (prev: PetState) => PetState) => {
+    setPet((prev) => {
+      const next = updater(prev);
+      saveState(next);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (pet.mood !== prevMood.current) {
+      prevMood.current = pet.mood;
+      if (!muted) {
+        setTimeout(() => sounds.playMoodSound(pet.mood), 200);
+      }
+    }
+  }, [pet.mood, muted, sounds]);
 
   const handlePet = () => {
     const now = Date.now();
@@ -147,21 +159,12 @@ export default function MoodPet() {
       angryCooldown.current = true;
       triggerShake();
       showFloat("Stop it! \ud83d\ude21");
-      updatePet((prev) => ({
-        ...prev,
-        mood: "angry",
-        lastInteraction: now,
-      }));
+      play(sounds.playAngryHiss);
+      updatePet((prev) => ({ ...prev, mood: "angry", lastInteraction: now }));
       setTimeout(() => {
         angryCooldown.current = false;
         clickTimestamps.current = [];
-        updatePet((prev) => {
-          const energy = prev.energy;
-          return {
-            ...prev,
-            mood: computeMood(energy, false),
-          };
-        });
+        updatePet((prev) => ({ ...prev, mood: computeMood(prev.energy, false) }));
       }, 3000);
       return;
     }
@@ -170,14 +173,10 @@ export default function MoodPet() {
 
     triggerBounce();
     showFloat("+5 love \u2665");
+    play(sounds.playPurr);
     updatePet((prev) => {
       const energy = Math.min(100, prev.energy + 3);
-      return {
-        ...prev,
-        energy,
-        mood: computeMood(energy, false),
-        lastInteraction: now,
-      };
+      return { ...prev, energy, mood: computeMood(energy, false), lastInteraction: now };
     });
   };
 
@@ -185,20 +184,13 @@ export default function MoodPet() {
     if (angryCooldown.current) return;
     triggerBounce();
     showFloat("+20 energy \ud83c\udf5a");
+    play(sounds.playFeedChirp);
     updatePet((prev) => {
       const energy = Math.min(100, prev.energy + 20);
-      return {
-        ...prev,
-        energy,
-        mood: "happy",
-        lastInteraction: Date.now(),
-      };
+      return { ...prev, energy, mood: "happy", lastInteraction: Date.now() };
     });
     setTimeout(() => {
-      updatePet((prev) => ({
-        ...prev,
-        mood: computeMood(prev.energy, false),
-      }));
+      updatePet((prev) => ({ ...prev, mood: computeMood(prev.energy, false) }));
     }, 4000);
   };
 
@@ -216,8 +208,7 @@ export default function MoodPet() {
         if (timeSince < 10) return prev;
         const drain = timeSince > 60 ? 3 : 1;
         const energy = Math.max(0, prev.energy - drain);
-        const mood = computeMood(energy, false);
-        return { ...prev, energy, mood };
+        return { ...prev, energy, mood: computeMood(energy, false) };
       });
     }, 5000);
     return () => clearInterval(interval);
@@ -225,23 +216,24 @@ export default function MoodPet() {
 
   const config = MOOD_CONFIG[pet.mood];
   const energyColor =
-    pet.energy > 65
-      ? "bg-green-400"
-      : pet.energy > 35
-        ? "bg-yellow-400"
-        : "bg-red-400";
+    pet.energy > 65 ? "bg-green-400" : pet.energy > 35 ? "bg-yellow-400" : "bg-red-400";
 
   return (
     <div
       className={`min-h-screen bg-gradient-to-br ${config.bg} transition-all duration-1000 flex flex-col items-center justify-center p-4`}
     >
       <div className="w-full max-w-sm">
-        <h1 className="text-center text-4xl font-bold text-gray-800 mb-1 drop-shadow-sm">
-          Mood Pet
-        </h1>
-        <p className="text-center text-sm text-gray-500 mb-6">
-          Your little virtual companion
-        </p>
+        <div className="flex items-center justify-center relative mb-1">
+          <h1 className="text-4xl font-bold text-gray-800 drop-shadow-sm">Mood Pet</h1>
+          <button
+            onClick={() => setMuted((m) => !m)}
+            className="absolute right-0 w-9 h-9 rounded-full flex items-center justify-center bg-white/70 hover:bg-white/90 border border-white/60 shadow-sm transition-all text-lg"
+            title={muted ? "Unmute sounds" : "Mute sounds"}
+          >
+            {muted ? "🔇" : "🔊"}
+          </button>
+        </div>
+        <p className="text-center text-sm text-gray-500 mb-6">Your little virtual companion</p>
 
         <div
           className={`rounded-3xl shadow-xl p-6 backdrop-blur-sm ${config.cardBg} border border-white/60 relative overflow-hidden`}
@@ -266,10 +258,7 @@ export default function MoodPet() {
               </div>
             ) : (
               <button
-                onClick={() => {
-                  setNameInput(pet.name);
-                  setEditingName(true);
-                }}
+                onClick={() => { setNameInput(pet.name); setEditingName(true); }}
                 className="text-xl font-bold text-gray-800 hover:text-pink-500 transition-colors border-b-2 border-dashed border-gray-300 hover:border-pink-400 px-2"
                 title="Click to rename"
               >
@@ -304,9 +293,7 @@ export default function MoodPet() {
           </div>
 
           <div className="text-center mb-5">
-            <span
-              className={`inline-block px-4 py-1 rounded-full text-sm font-bold text-white ${config.accent} shadow-sm`}
-            >
+            <span className={`inline-block px-4 py-1 rounded-full text-sm font-bold text-white ${config.accent} shadow-sm`}>
               {config.label}
             </span>
             <p className="mt-1 text-gray-600 text-sm">
