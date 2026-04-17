@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "Mood Pet"
+version = "1.0.0"
+id = "artifacts/mood-pet"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 20896
+
+[services.development]
+run = "pnpm --filter @workspace/mood-pet run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/mood-pet", "run", "build" ]
+publicDir = "artifacts/mood-pet/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "20896"
+BASE_PATH = "/"
